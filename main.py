@@ -1,127 +1,119 @@
 import os,json,http.client
 from urllib.parse import urlsplit
 
-U=urlsplit(os.environ['MAKEFUN_ENV_URL'])
-C=http.client.HTTPConnection(U.hostname,U.port or 80)
-def post(p,x):
- C.request('POST',U.path.rstrip('/')+p,json.dumps(x),{'Content-Type':'application/json'})
- r=C.getresponse();return json.loads(r.read())
-
-S=[]
+S=[];J=[];C=[]
 for i in range(32):
- r=i//4;f=i%4*2+r%2;a=[]
+ r=i//4;f=i%4*2+r%2
+ C.append(chr(97+f)+str(r+1));a=[];b=[]
  for dr,df in ((1,-1),(1,1),(-1,-1),(-1,1)):
-  t=[]
-  for n in (1,2):
-   y=r+dr*n;x=f+df*n
-   t.append(y*4+x//2 if 0<=y<8 and 0<=x<8 else -1)
-  a.append(t)
- S.append(a)
+  def sq(y,x):return y*4+x//2 if 0<=y<8 and 0<=x<8 else -1
+  a.append(sq(r+dr,f+df));b.append(sq(r+2*dr,f+2*df))
+ S.append(a);J.append(b)
+
+def moves(x,y,k,s):
+ out=[];occ=x|y
+ def jump(p,q,enemy,caps,path,king):
+  found=0
+  for d in range(4):
+   if not king and (d//2)!=s:continue
+   a=S[q][d];b=J[q][d]
+   if a>=0 and b>=0 and enemy>>a&1 and not ((occ^(1<<p)^caps)>>b&1):
+    found=1;t=caps|1<<a;z=path+C[b]
+    if not king and b//4==(7 if s==0 else 0):out.append((p,b,t,1,z))
+    else:jump(p,b,enemy^(1<<a),t,z,king)
+  if not found and caps:out.append((p,q,caps,0,path))
+ v=x
+ while v:
+  bit=v&-v;p=bit.bit_length()-1;v-=bit
+  jump(p,p,y,0,C[p],bool(k&bit))
+ if out:return out
+ v=x
+ while v:
+  bit=v&-v;p=bit.bit_length()-1;v-=bit
+  for d in range(4):
+   if not k&bit and d//2!=s:continue
+   q=S[p][d]
+   if q>=0 and not occ>>q&1:out.append((p,q,0,int(not k&bit and q//4==(7 if s==0 else 0)),C[p]+C[q]))
+ return out
+
+def play(x,y,k,m):
+ p,q,c,z,_=m;a=1<<p;b=1<<q
+ return y^c,(x^a)|b,(k&~(a|c))|(b if k&a or z else 0)
+
 P=[];K=[]
 for i in range(32):
  r=i//4;f=i%4*2+r%2
  P.append((0,0,2,4,7,11,16,0)[r]+(3 if 2<=r<=5 and 2<=f<=5 else 0)-(f in (0,7))+(8 if r==0 and f in (2,6) else 4 if r==0 and f==4 else 0))
  K.append(3*(min(f,7-f)+min(r,7-r))-6)
-def bits(x):
- while x:
-  b=x&-x;yield b.bit_length()-1;x-=b
-def moves(b,w,k,s):
- own=b if s==0 else w;opp=w if s==0 else b;out=[]
- def jump(i,o,e,c,path,king):
-  found=0
-  for d,(t,u) in enumerate(S[i]):
-   if not king and (d<2)!=(s==0):continue
-   if u>=0 and e>>t&1 and not (o|e)>>u&1:
-    found=1;v=1<<u;z=1<<t
-    if not king and (u//4==7 if s==0 else u//4==0):out.append((path+[u],c|z,1))
-    else:jump(u,o^(1<<i)^v,e^z,c|z,path+[u],king)
-  if not found and c:out.append((path,c,0))
- for i in bits(own):jump(i,own,opp,0,[i],bool(k>>i&1))
- if out:return out
- for i in bits(own):
-  for d,(t,u) in enumerate(S[i]):
-   if t>=0 and not (own|opp)>>t&1 and (k>>i&1 or (d<2)==(s==0)):
-    out.append(([i,t],0,int(not(k>>i&1) and (t//4==7 if s==0 else t//4==0))))
- return out
-def play(b,w,k,s,m):
- p,c,h=m;i=p[0];j=p[-1];a=(1<<i)^(1<<j)
- if s==0:b^=a;w&=~c
- else:w^=a;b&=~c
- king=k>>i&1;k&=~(c|1<<i|1<<j)
- if king or h:k|=1<<j
- return b,w,k
-def evaluate(b,w,k,s):
- v=0
- for side,bb in enumerate((b,w)):
-  t=0
-  for i in bits(bb):
-   j=i if side==0 else 31-i
-   t+=300+K[j] if k>>i&1 else 100+P[j]
-  v+=t if side==0 else -t
- mat=100*((b&~k).bit_count()-(w&~k).bit_count())+300*((b&k).bit_count()-(w&k).bit_count())
- v+=mat*(24-(b|w).bit_count())//96
- return v if s==0 else -v
-def name(m):
- return ''.join(chr(97+(i%4*2+i//4%2))+str(i//4+1) for i in m[0])
-count=0
-def choose(g):
+def ev(x,y,k,s):
+ score=0;mat=0
+ for bits,sign,side in ((x,1,s),(y,-1,1-s)):
+  while bits:
+   a=bits&-bits;i=a.bit_length()-1;bits-=a;j=i if side==0 else 31-i
+   v=300 if k&a else 100;mat+=sign*v
+   score+=sign*(v+(K[j] if k&a else P[j]))
+ return score+mat*(24-(x|y).bit_count())//96
+
+class Stop(Exception):pass
+def choose(pos,legal,ply,total):
  global nodes,limit,tt,kill
- legal=g['legal_moves'];pos,turn,q=g['position'].split();s=int(turn=='w');b=w=k=0
- for i,c in enumerate(pos):
-  if c.lower()=='b':b|=1<<i
-  if c.lower()=='w':w|=1<<i
-  if c.isupper():k|=1<<i
- ms=moves(b,w,k,s);valid=[m for m in ms if name(m) in legal]
- if not valid:return legal[0]
- if len(valid)==1:return name(valid[0])
- limit=(4096 if g['plies']<12 else 16384) if count<150 else 2048 if count<350 else 512;nodes=0;tt={};kill={};best=valid[0]
- def search(b,w,k,s,q,p,d,a,z,ply):
+ board,side,quiet=pos.split();s=int(side=='w');x=y=k=0
+ for i,c in enumerate(board):
+  if c!='.':
+   if (c.lower()=='w')==bool(s):x|=1<<i
+   else:y|=1<<i
+   if c.isupper():k|=1<<i
+ ms=moves(x,y,k,s);allowed={m[4]:m for m in ms};best=next((allowed[v] for v in legal if v in allowed),None)
+ if len(legal)==1 or best is None:return legal[0]
+ nodes=0;limit=4096 if ply<12 else 16384 if total<700 else 8192 if total<1100 else 4096;tt={};kill={}
+ def search(x,y,k,s,q,p,d,a,b,h):
   global nodes
   nodes+=1
-  if nodes>limit:raise StopIteration
+  if nodes>limit:raise Stop
   if q>=40 or p>=400:return 0
-  mm=moves(b,w,k,s)
-  if not mm:return -30000+ply
-  capture=bool(mm[0][1])
+  m=moves(x,y,k,s)
+  if not m:return -10000+h
   if d<=0:
-   v=evaluate(b,w,k,s)
-   if v>=z:return v
+   v=ev(x,y,k,s)
+   if not m[0][2]:return v
+   if v>=b:return v
    a=max(a,v)
-   if not capture:return v
-  key=(b,w,k,s,q,p);hint=tt.get(key);killer=kill.get(ply)
-  mm.sort(key=lambda m:(m==hint,(m[1]&k).bit_count(),m[1].bit_count(),m[2],m==killer),reverse=True)
-  value=v if d<=0 else -32000;bm=mm[0]
-  for n,m in enumerate(mm):
-   x,y,t=play(b,w,k,s,m);nq=0 if m[1] else q+1
-   if n and d>0:
-    v=-search(x,y,t,1-s,nq,p+1,d-1,-a-1,-a,ply+1)
-    if a<v<z:v=-search(x,y,t,1-s,nq,p+1,d-1,-z,-a,ply+1)
-   else:v=-search(x,y,t,1-s,nq,p+1,d-1,-z,-a,ply+1)
-   if v>value:value=v;bm=m
-   if v>a:a=v
-   if a>=z:
-    if not m[1]:kill[ply]=m
+  key=(x,y,k,s,q,p);t=tt.get(key);killer=kill.get(h)
+  m.sort(key=lambda z:(z==t, (z[2]&k).bit_count()*200+z[2].bit_count()*100, z[3],z==killer),reverse=True)
+  bestmove=m[0];v=-20000
+  for n,z in enumerate(m):
+   X,Y,K=play(x,y,k,z)
+   Q=0 if z[2] else q+1
+   score=-search(X,Y,K,1-s,Q,p+1,d-1,-b if not n else -a-1,-a,h+1)
+   if n and a<score<b:score=-search(X,Y,K,1-s,Q,p+1,d-1,-b,-a,h+1)
+   if score>v:v=score;bestmove=z
+   if score>a:a=score
+   if a>=b:
+    if not z[2]:kill[h]=z
     break
-  tt[key]=bm
-  return value
- for depth in range(1,100):
+  tt[key]=bestmove
+  return v
+ for depth in range(1,99):
   try:
-   a=-32000;pick=best
-   valid.sort(key=lambda m:m!=best)
-   for m in valid:
-    x,y,t=play(b,w,k,s,m)
-    v=-search(x,y,t,1-s,0 if m[1] else int(q)+1,g['plies']+1,depth-1,-32000,-a,1)
-    if v>a:a=v;pick=m
-   best=pick
-   if abs(a)>29000:break
-  except StopIteration:break
- return name(best)
+   ordered=sorted(ms,key=lambda z:z==best,reverse=True);a=-20000;candidate=best
+   for z in ordered:
+    X,Y,K=play(x,y,k,z)
+    v=-search(X,Y,K,1-s,0 if z[2] else int(quiet)+1,ply+1,depth-1,-20000,-a,1)
+    if v>a:a=v;candidate=z
+   best=candidate
+   if abs(a)>9900:break
+  except Stop:break
+ return best[4] if best[4] in legal else legal[0]
+
+u=urlsplit(os.environ['MAKEFUN_ENV_URL']);conn=http.client.HTTPConnection(u.hostname,u.port)
+def post(path,data):
+ conn.request('POST',path,json.dumps(data),{'Content-Type':'application/json'});return json.loads(conn.getresponse().read())
+total=0
 while 1:
  g=post('/game',{})
  if g['status']=='done':break
  while g['status']=='your_move':
-  count+=1
-  try:m=choose(g)
-  except Exception:m=g['legal_moves'][0]
-  if m not in g['legal_moves']:m=g['legal_moves'][0]
-  g=post('/move',{'game':g['game'],'move':m})
+  legal=g['legal_moves']
+  try:m=choose(g['position'],legal,g['plies'],total)
+  except Exception:m=legal[0]
+  total+=1;g=post('/move',{'game':g['game'],'move':m})
