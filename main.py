@@ -65,7 +65,7 @@ def choose(pos,legal,ply,total):
    if c.isupper():k|=1<<i
  ms=moves(x,y,k,s);allowed={m[4]:m for m in ms};best=next((allowed[v] for v in legal if v in allowed),None)
  if len(legal)==1 or best is None:return legal[0]
- nodes=0;limit=4096 if ply<12 else 16384 if total<700 else 8192 if total<1100 else 4096;tt={};kill={}
+ nodes=0;limit=4096 if ply<12 else 16384 if total<1200 else 8192 if total<1500 else 4096;tt={};kill={}
  def search(x,y,k,s,q,p,d,a,b,h):
   global nodes
   nodes+=1
